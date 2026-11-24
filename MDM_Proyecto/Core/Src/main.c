@@ -21,7 +21,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "boton.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -49,7 +49,9 @@ TIM_HandleTypeDef htim3;
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
-
+boton_t b2;
+boton_t b3;
+uint8_t cont = 0;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -104,13 +106,20 @@ int main(void)
   MX_TIM2_Init();
   MX_TIM3_Init();
   /* USER CODE BEGIN 2 */
-
+  Boton_Init(&b2, BOTON_B2_REGISTRO, BOTON_B2_BIT);
+  Boton_Init(&b3, BOTON_B3_REGISTRO, BOTON_B3_BIT);
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
+	if (Boton_Actualizar(&b2)){
+		cont++;
+	}
+	if (Boton_Actualizar(&b3) && (cont > 0U)){
+		cont--;
+	}
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
