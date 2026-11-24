@@ -22,6 +22,11 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "boton.h"
+#include "adc1.h"
+#include "usart2.h"
+
+#include "stdint.h"
+#include "string.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -49,9 +54,16 @@ TIM_HandleTypeDef htim3;
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
+volatile uint16_t eje_x = 0;
+volatile uint16_t eje_y = 0;
+volatile uint16_t eje_z = 0;
+
+//volatile uint8_t medir = 0;
+
 boton_t b2;
 boton_t b3;
 uint8_t cont = 0;
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -69,6 +81,16 @@ static void MX_TIM3_Init(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 
+
+//void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+//{
+//    if (htim->Instance == TIM2)
+//    {
+//        medir = 1;
+//    }
+//}
+
+
 /* USER CODE END 0 */
 
 /**
@@ -79,6 +101,7 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
+	// para cambiar entre el canal 0 y 1
 
   /* USER CODE END 1 */
 
@@ -106,20 +129,37 @@ int main(void)
   MX_TIM2_Init();
   MX_TIM3_Init();
   /* USER CODE BEGIN 2 */
+
+  HAL_TIM_Base_Start(&htim2);
+
   Boton_Init(&b2, BOTON_B2_REGISTRO, BOTON_B2_BIT);
   Boton_Init(&b3, BOTON_B3_REGISTRO, BOTON_B3_BIT);
+
+  while ((HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_13) == GPIO_PIN_SET)) { }
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-	if (Boton_Actualizar(&b2)){
-		cont++;
-	}
-	if (Boton_Actualizar(&b3) && (cont > 0U)){
-		cont--;
-	}
+
+	 // if (medir)
+	 // {
+		  eje_x = leer_ADC(&hadc1, ADC_CHANNEL_0);
+		  eje_y = leer_ADC(&hadc1, ADC_CHANNEL_1);
+		  eje_z = leer_ADC(&hadc1, ADC_CHANNEL_4);
+
+		  // HAL_Delay(100);
+
+		  if (Boton_Actualizar(&b2)){
+		  	 cont++;
+		  }
+		  if (Boton_Actualizar(&b3) && (cont > 0U)){
+		  	 cont--;
+		  }
+	 // }
+
+
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -196,13 +236,13 @@ static void MX_ADC1_Init(void)
   hadc1.Instance = ADC1;
   hadc1.Init.ClockPrescaler = ADC_CLOCK_SYNC_PCLK_DIV4;
   hadc1.Init.Resolution = ADC_RESOLUTION_12B;
-  hadc1.Init.ScanConvMode = ENABLE;
+  hadc1.Init.ScanConvMode = DISABLE;
   hadc1.Init.ContinuousConvMode = DISABLE;
   hadc1.Init.DiscontinuousConvMode = DISABLE;
   hadc1.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_RISING;
   hadc1.Init.ExternalTrigConv = ADC_EXTERNALTRIGCONV_T2_TRGO;
   hadc1.Init.DataAlign = ADC_DATAALIGN_RIGHT;
-  hadc1.Init.NbrOfConversion = 3;
+  hadc1.Init.NbrOfConversion = 1;
   hadc1.Init.DMAContinuousRequests = ENABLE;
   hadc1.Init.EOCSelection = ADC_EOC_SINGLE_CONV;
   if (HAL_ADC_Init(&hadc1) != HAL_OK)
@@ -215,24 +255,6 @@ static void MX_ADC1_Init(void)
   sConfig.Channel = ADC_CHANNEL_0;
   sConfig.Rank = 1;
   sConfig.SamplingTime = ADC_SAMPLETIME_28CYCLES;
-  if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
-  {
-    Error_Handler();
-  }
-
-  /** Configure for the selected ADC regular channel its corresponding rank in the sequencer and its sample time.
-  */
-  sConfig.Channel = ADC_CHANNEL_1;
-  sConfig.Rank = 2;
-  if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
-  {
-    Error_Handler();
-  }
-
-  /** Configure for the selected ADC regular channel its corresponding rank in the sequencer and its sample time.
-  */
-  sConfig.Channel = ADC_CHANNEL_4;
-  sConfig.Rank = 3;
   if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
   {
     Error_Handler();

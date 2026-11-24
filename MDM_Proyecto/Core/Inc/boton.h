@@ -45,5 +45,4 @@ typedef struct
 void Boton_Init(boton_t *b, const volatile uint32_t *entrada, uint8_t bit);
 uint8_t Boton_Actualizar(boton_t *b);
 
-
 #endif /* INC_BOTON_H_ */
