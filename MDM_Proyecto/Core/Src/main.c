@@ -25,8 +25,9 @@
 #include "adc1.h"
 #include "usart2.h"
 
-#include "stdint.h"
-#include "string.h"
+#include <stdint.h>
+#include <string.h>
+#include <math.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -58,12 +59,23 @@ volatile uint16_t eje_x = 0;
 volatile uint16_t eje_y = 0;
 volatile uint16_t eje_z = 0;
 
-//volatile uint8_t medir = 0;
+volatile uint8_t medir = 0;
 
 boton_t b2;
 boton_t b3;
 uint8_t cont = 0;
 
+float ref_x = 0.0f;
+float ref_y = 0.0f;
+float ref_z = 0.0f;
+float distancia = 0.0f;
+float umbral = 500.0f;
+
+uint8_t calibrando = 0;
+uint8_t muestras = 0;
+uint8_t armado = 0;
+uint8_t alarma_activa = 0;
+uint32_t suma_x = 0, suma_y = 0, suma_z = 0;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -75,22 +87,60 @@ static void MX_USART2_UART_Init(void);
 static void MX_TIM2_Init(void);
 static void MX_TIM3_Init(void);
 /* USER CODE BEGIN PFP */
-
+void Iniciar_Calibracion(void);
+void Procesar_Nueva_Muestra_ADC(uint16_t x, uint16_t y, uint16_t z);
+float Calcular_Distancia(uint16_t x, uint16_t y, uint16_t z);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+    if (htim->Instance == TIM2)
+    {
+        medir = 1;
+    }
+}
 
+void Iniciar_Calibracion(void)
+{
+    suma_x = 0;
+    suma_y = 0;
+    suma_z = 0;
+    muestras = 0;
+    calibrando = 1;
+    armado = 0;
+    alarma_activa = 0;
+}
 
-//void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
-//{
-//    if (htim->Instance == TIM2)
-//    {
-//        medir = 1;
-//    }
-//}
+void Procesar_Nueva_Muestra_ADC(uint16_t x, uint16_t y, uint16_t z)
+{
+    if (calibrando == 1)
+    {
+        suma_x += x;
+        suma_y += y;
+        suma_z += z;
+        muestras++;
 
+        if (muestras >= 16)
+        {
+            ref_x = (float)suma_x / 16.0f;
+            ref_y = (float)suma_y / 16.0f;
+            ref_z = (float)suma_z / 16.0f;
+            calibrando = 0;
+            armado = 1;
+        }
+    }
+}
 
+float Calcular_Distancia(uint16_t x, uint16_t y, uint16_t z)
+{
+    float dx = (float)x - ref_x;
+    float dy = (float)y - ref_y;
+    float dz = (float)z - ref_z;
+
+    return sqrtf((dx * dx) + (dy * dy) + (dz * dz));
+}
 /* USER CODE END 0 */
 
 /**
@@ -101,7 +151,6 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-	// para cambiar entre el canal 0 y 1
 
   /* USER CODE END 1 */
 
@@ -130,36 +179,53 @@ int main(void)
   MX_TIM3_Init();
   /* USER CODE BEGIN 2 */
 
-  HAL_TIM_Base_Start(&htim2);
+  HAL_TIM_Base_Start_IT(&htim2);
 
   Boton_Init(&b2, BOTON_B2_REGISTRO, BOTON_B2_BIT);
   Boton_Init(&b3, BOTON_B3_REGISTRO, BOTON_B3_BIT);
 
-  while ((HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_13) == GPIO_PIN_SET)) { }
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
+		if ((HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_13) == GPIO_PIN_RESET) && (calibrando == 0))
+		{
+			Iniciar_Calibracion();
+		}
 
-	 // if (medir)
-	 // {
-		  eje_x = leer_ADC(&hadc1, ADC_CHANNEL_0);
-		  eje_y = leer_ADC(&hadc1, ADC_CHANNEL_1);
-		  eje_z = leer_ADC(&hadc1, ADC_CHANNEL_4);
+		if (medir == 1)
+		{
+			medir = 0;
 
-		  // HAL_Delay(100);
+			eje_x = leer_ADC(&hadc1, ADC_CHANNEL_0);
+			eje_y = leer_ADC(&hadc1, ADC_CHANNEL_1);
+			eje_z = leer_ADC(&hadc1, ADC_CHANNEL_4);
 
-		  if (Boton_Actualizar(&b2)){
-		  	 cont++;
-		  }
-		  if (Boton_Actualizar(&b3) && (cont > 0U)){
-		  	 cont--;
-		  }
-	 // }
+			if (calibrando == 1)
+			{
+				Procesar_Nueva_Muestra_ADC(eje_x, eje_y, eje_z);
+			}
+			else if (armado == 1)
+			{
+				distancia = Calcular_Distancia(eje_x, eje_y, eje_z);
+				if ((distancia > umbral) && (alarma_activa == 0))
+				{
+					alarma_activa = 1;
+					HAL_GPIO_WritePin(GPIOC, LED2_Pin, GPIO_PIN_SET);
+				}
+			}
+		}
 
-
+		if (Boton_Actualizar(&b2))
+		{
+			cont++;
+		}
+		if (Boton_Actualizar(&b3) && (cont > 0U))
+		{
+			cont--;
+		}
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
