@@ -25,19 +25,31 @@
 #include "adc1.h"
 #include "usart2.h"
 
-#include <stdint.h>
-#include <string.h>
+#include "stdint.h"
+#include "stdio.h"
+#include "string.h"
 #include <math.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
-
+typedef enum
+{
+    START,
+    TEST,
+    VIGILANCIA,
+    WAIT,
+    ALARM
+} estado_t;
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+#define TEST_MS              1500U
+#define PARPADEO_MS          150U
+#define CALIB_MUESTRAS       16U
+#define UMBRAL_MOVIMIENTO    150U
+#define ALARM_MS             65U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -51,31 +63,29 @@ DMA_HandleTypeDef hdma_adc1;
 
 TIM_HandleTypeDef htim2;
 TIM_HandleTypeDef htim3;
+TIM_HandleTypeDef htim4;
 
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
-volatile uint16_t eje_x = 0;
-volatile uint16_t eje_y = 0;
-volatile uint16_t eje_z = 0;
-
-volatile uint8_t medir = 0;
+volatile estado_t estado = START;
 
 boton_t b2;
 boton_t b3;
 uint8_t cont = 0;
 
-float ref_x = 0.0f;
-float ref_y = 0.0f;
-float ref_z = 0.0f;
-float distancia = 0.0f;
-float umbral = 500.0f;
+uint32_t t_estado = 0;		// control de estados
+volatile uint32_t tiempo_ms = 0;
+uint32_t ahora;
+volatile uint8_t evento_b2 = 0;
+volatile uint32_t t_b2 = 0;
 
-uint8_t calibrando = 0;
-uint8_t muestras = 0;
+uint32_t distancia = 0;
 uint8_t armado = 0;
 uint8_t alarma_activa = 0;
-uint32_t suma_x = 0, suma_y = 0, suma_z = 0;
+
+uint16_t test_lecturas = 0; // omprobacion durante el estado TEST
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -86,61 +96,93 @@ static void MX_ADC1_Init(void);
 static void MX_USART2_UART_Init(void);
 static void MX_TIM2_Init(void);
 static void MX_TIM3_Init(void);
+static void MX_TIM4_Init(void);
 /* USER CODE BEGIN PFP */
-void Iniciar_Calibracion(void);
-void Procesar_Nueva_Muestra_ADC(uint16_t x, uint16_t y, uint16_t z);
-float Calcular_Distancia(uint16_t x, uint16_t y, uint16_t z);
+
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+
+
+//void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+//{
+//    if (htim->Instance == TIM2)
+//    {
+//        medir = 1;
+//    }
+//
+//    if (htim->Instance == TIM3)
+//    {
+//        tiempo_ms += 10;
+//    }
+//}
+
+
+
+void Entrar_Estado(estado_t nuevo)
 {
-    if (htim->Instance == TIM2)
+    estado = nuevo;
+    t_estado = HAL_GetTick();
+    //t_estado = tiempo_ms;
+    armado = 0;
+
+    // apagar todos los LEDs
+    HAL_GPIO_WritePin(GPIOC, LED0_Pin, GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(GPIOC, LED1_Pin, GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(GPIOC, LED2_Pin, GPIO_PIN_RESET);
+
+    HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, GPIO_PIN_RESET);
+    HAL_TIM_PWM_Stop(&htim4, TIM_CHANNEL_1); // Se apaga al entrar a cualquier estado
+
+    switch (estado)
     {
-        medir = 1;
+    	case START:
+    		HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, GPIO_PIN_SET);
+    		uart_print(&huart2, "[START] Esperando B1\r\n");
+    		break;
+
+    	case TEST:
+    		test_lecturas = 0;
+    		uart_print(&huart2, "[TEST] Comprobando ADC\r\n");
+    		break;
+
+    	case VIGILANCIA:
+    		HAL_GPIO_WritePin(GPIOC, LED0_Pin, GPIO_PIN_SET);
+    		Iniciar_Calibracion();
+    		uart_print(&huart2, "[VIGILANCIA] Calibrando...\r\n");
+    		break;
+
+    	case WAIT:
+    		HAL_GPIO_WritePin(GPIOC, LED1_Pin, GPIO_PIN_SET);
+    		uart_print(&huart2, "[WAIT] Pausado\r\n");
+    		break;
+
+    	case ALARM:
+    		uart_print(&huart2, "[ALARM] Movimiento detectado!!\r\n");
+    		break;
     }
 }
 
-void Iniciar_Calibracion(void)
-{
-    suma_x = 0;
-    suma_y = 0;
-    suma_z = 0;
-    muestras = 0;
-    calibrando = 1;
-    armado = 0;
-    alarma_activa = 0;
-}
 
-void Procesar_Nueva_Muestra_ADC(uint16_t x, uint16_t y, uint16_t z)
+
+void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 {
-    if (calibrando == 1)
+    static uint32_t ultimo_b2 = 0;
+
+    if (GPIO_Pin == B2_Pin)
     {
-        suma_x += x;
-        suma_y += y;
-        suma_z += z;
-        muestras++;
+        uint32_t ahora = HAL_GetTick();
 
-        if (muestras >= 16)
+        if ((ahora - ultimo_b2) >= 50U && evento_b2 == 0)
         {
-            ref_x = (float)suma_x / 16.0f;
-            ref_y = (float)suma_y / 16.0f;
-            ref_z = (float)suma_z / 16.0f;
-            calibrando = 0;
-            armado = 1;
+            evento_b2 = 1;
+            t_b2 = ahora;
+            ultimo_b2 = ahora;
         }
     }
 }
 
-float Calcular_Distancia(uint16_t x, uint16_t y, uint16_t z)
-{
-    float dx = (float)x - ref_x;
-    float dy = (float)y - ref_y;
-    float dz = (float)z - ref_z;
-
-    return sqrtf((dx * dx) + (dy * dy) + (dz * dz));
-}
 /* USER CODE END 0 */
 
 /**
@@ -151,7 +193,10 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
+	// para cambiar entre el canal 0 y 1
+	static uint32_t ultimo_envio;
 
+    char mensaje[64];
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
@@ -177,12 +222,18 @@ int main(void)
   MX_USART2_UART_Init();
   MX_TIM2_Init();
   MX_TIM3_Init();
+  MX_TIM4_Init();
   /* USER CODE BEGIN 2 */
 
-  HAL_TIM_Base_Start_IT(&htim2);
+  // HAL_TIM_Base_Start(&htim2);
+  // HAL_TIM_Base_Start_IT(&htim3);
 
   Boton_Init(&b2, BOTON_B2_REGISTRO, BOTON_B2_BIT);
   Boton_Init(&b3, BOTON_B3_REGISTRO, BOTON_B3_BIT);
+
+  Entrar_Estado(START);
+
+ // while ((HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_13) == GPIO_PIN_SET)) { }
 
   /* USER CODE END 2 */
 
@@ -190,45 +241,153 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-		if ((HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_13) == GPIO_PIN_RESET) && (calibrando == 0))
-		{
-			Iniciar_Calibracion();
-		}
-
-		if (medir == 1)
-		{
-			medir = 0;
-
-			eje_x = leer_ADC(&hadc1, ADC_CHANNEL_0);
-			eje_y = leer_ADC(&hadc1, ADC_CHANNEL_1);
-			eje_z = leer_ADC(&hadc1, ADC_CHANNEL_4);
-
-			if (calibrando == 1)
-			{
-				Procesar_Nueva_Muestra_ADC(eje_x, eje_y, eje_z);
-			}
-			else if (armado == 1)
-			{
-				distancia = Calcular_Distancia(eje_x, eje_y, eje_z);
-				if ((distancia > umbral) && (alarma_activa == 0))
-				{
-					alarma_activa = 1;
-					HAL_GPIO_WritePin(GPIOC, LED2_Pin, GPIO_PIN_SET);
-				}
-			}
-		}
-
-		if (Boton_Actualizar(&b2))
-		{
-			cont++;
-		}
-		if (Boton_Actualizar(&b3) && (cont > 0U))
-		{
-			cont--;
-		}
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+      uint32_t ahora = HAL_GetTick();
+
+      /* Gestión global del botón B2 (pausa / reanuda / apaga alarma) */
+      if (evento_b2 && (HAL_GetTick() - t_b2 >= 30U))
+      {
+          evento_b2 = 0;
+
+          // Comprobar que sigue pulsado despues de 30 ms
+          if (HAL_GPIO_ReadPin(B2_GPIO_Port, B2_Pin) == GPIO_PIN_RESET)
+          {
+              if (estado == VIGILANCIA || estado == ALARM) {
+                  Entrar_Estado(WAIT);
+              }
+              else if (estado == WAIT) {
+                  Entrar_Estado(VIGILANCIA);
+              }
+          }
+
+      }
+      if (Boton_Actualizar(&b3) == 1U)
+      {
+          if (estado == VIGILANCIA)
+          {
+              Entrar_Estado(TEST);
+          }
+      }
+
+      /* Máquina de estados única */
+      switch (estado)
+      {
+          case START:
+              if (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_13) == GPIO_PIN_RESET)
+              {
+              	ADC_Arrancar(&hadc1, &htim2);
+                  Entrar_Estado(TEST);
+              }
+              break;
+
+          case TEST:
+				/* Parpadeo de los 3 LEDs cada 250 ms */
+				if (((ahora - t_estado) / PARPADEO_MS) % 2U == 0)
+				{
+					HAL_GPIO_WritePin(GPIOC, LED0_Pin | LED1_Pin | LED2_Pin, GPIO_PIN_SET);
+				}
+				else
+				{
+					HAL_GPIO_WritePin(GPIOC, LED0_Pin | LED1_Pin | LED2_Pin, GPIO_PIN_RESET);
+				}
+
+				/* Pitido intermitente*/
+				if (((ahora - t_estado) / ALARM_MS) % 2U == 0)
+				{
+					HAL_TIM_PWM_Start(&htim4, TIM_CHANNEL_1);
+				}
+				else
+				{
+					HAL_TIM_PWM_Stop(&htim4, TIM_CHANNEL_1);
+				}
+
+				if (medir)
+				{
+					medir = 0;
+					if (eje_x <= 4095 && eje_y <= 4095 && eje_z <= 4095)
+					{
+						test_lecturas++;
+					}
+				}
+
+				if ((ahora - t_estado) >= TEST_MS)
+				{
+					uart_print(&huart2, (test_lecturas > 0) ? "[TEST] OK\r\n" : "[TEST] Error ADC\r\n");
+					Entrar_Estado(VIGILANCIA);
+				}
+              break;
+
+          case VIGILANCIA:
+              if (medir)
+              {
+                  medir = 0;
+
+//                  eje_x = leer_ADC(&hadc1, ADC_CHANNEL_0);
+//                  eje_y = leer_ADC(&hadc1, ADC_CHANNEL_1);
+//                  eje_z = leer_ADC(&hadc1, ADC_CHANNEL_4);
+
+                  if (eje_x <= 4095 && eje_y <= 4095 && eje_z <= 4095)
+                  {
+                      if (calibrando)
+                      {
+                          if (Procesar_Nueva_Muestra_ADC(eje_x, eje_y, eje_z) == 1)
+                          {
+                              armado = 1;
+                              uart_print(&huart2, "[VIGILANCIA] Armado\r\n");
+                          }
+                      }
+                      else if (armado)
+                      {
+                          distancia = Calcular_Distancia(eje_x, eje_y, eje_z);
+                          if (distancia > UMBRAL_MOVIMIENTO)
+                          {
+                              Entrar_Estado(ALARM);
+                          }
+                      }
+
+                      if ((HAL_GetTick() - ultimo_envio) >= 100U)
+                      {
+                    	  distancia = Calcular_Distancia(eje_x, eje_y, eje_z);
+                          snprintf(mensaje, sizeof(mensaje),"X: %u Y: %u Z: %u | Distancia: %lu\r\n", eje_x, eje_y, eje_z, distancia);
+                          uart_print(&huart2, mensaje);
+
+                          ultimo_envio = HAL_GetTick();
+                      }
+                  }
+
+              }
+              break;
+
+          case WAIT:
+              /* Esperando a B2 */
+              break;
+
+          case ALARM:
+//              /* Parpadeo LED rojo cada 250 ms */
+//              HAL_GPIO_WritePin(GPIOC, LED2_Pin,
+//                                (((ahora - t_estado) / PARPADEO_MS) % 2U == 0) ? GPIO_PIN_SET : GPIO_PIN_RESET);
+				if (((ahora - t_estado) / PARPADEO_MS) % 2U == 0)
+				{
+					HAL_GPIO_WritePin(GPIOC, LED2_Pin, GPIO_PIN_SET);
+				}
+				else
+				{
+					HAL_GPIO_WritePin(GPIOC, LED2_Pin, GPIO_PIN_RESET);
+				}
+
+				if (((ahora - t_estado) / ALARM_MS) % 2U == 0)
+				{
+					HAL_TIM_PWM_Start(&htim4, TIM_CHANNEL_1);
+				}
+				else
+				{
+					HAL_TIM_PWM_Stop(&htim4, TIM_CHANNEL_1);
+				}
+              break;
+      }
+
   }
   /* USER CODE END 3 */
 }
@@ -302,13 +461,13 @@ static void MX_ADC1_Init(void)
   hadc1.Instance = ADC1;
   hadc1.Init.ClockPrescaler = ADC_CLOCK_SYNC_PCLK_DIV4;
   hadc1.Init.Resolution = ADC_RESOLUTION_12B;
-  hadc1.Init.ScanConvMode = DISABLE;
+  hadc1.Init.ScanConvMode = ENABLE;
   hadc1.Init.ContinuousConvMode = DISABLE;
   hadc1.Init.DiscontinuousConvMode = DISABLE;
   hadc1.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_RISING;
   hadc1.Init.ExternalTrigConv = ADC_EXTERNALTRIGCONV_T2_TRGO;
   hadc1.Init.DataAlign = ADC_DATAALIGN_RIGHT;
-  hadc1.Init.NbrOfConversion = 1;
+  hadc1.Init.NbrOfConversion = 3;
   hadc1.Init.DMAContinuousRequests = ENABLE;
   hadc1.Init.EOCSelection = ADC_EOC_SINGLE_CONV;
   if (HAL_ADC_Init(&hadc1) != HAL_OK)
@@ -321,6 +480,25 @@ static void MX_ADC1_Init(void)
   sConfig.Channel = ADC_CHANNEL_0;
   sConfig.Rank = 1;
   sConfig.SamplingTime = ADC_SAMPLETIME_28CYCLES;
+  if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  /** Configure for the selected ADC regular channel its corresponding rank in the sequencer and its sample time.
+  */
+  sConfig.Channel = ADC_CHANNEL_1;
+  sConfig.Rank = 2;
+  sConfig.SamplingTime = ADC_SAMPLETIME_3CYCLES;
+  if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  /** Configure for the selected ADC regular channel its corresponding rank in the sequencer and its sample time.
+  */
+  sConfig.Channel = ADC_CHANNEL_4;
+  sConfig.Rank = 3;
   if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
   {
     Error_Handler();
@@ -418,6 +596,65 @@ static void MX_TIM3_Init(void)
   /* USER CODE BEGIN TIM3_Init 2 */
 
   /* USER CODE END TIM3_Init 2 */
+
+}
+
+/**
+  * @brief TIM4 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_TIM4_Init(void)
+{
+
+  /* USER CODE BEGIN TIM4_Init 0 */
+
+  /* USER CODE END TIM4_Init 0 */
+
+  TIM_ClockConfigTypeDef sClockSourceConfig = {0};
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+  TIM_OC_InitTypeDef sConfigOC = {0};
+
+  /* USER CODE BEGIN TIM4_Init 1 */
+
+  /* USER CODE END TIM4_Init 1 */
+  htim4.Instance = TIM4;
+  htim4.Init.Prescaler = 83;
+  htim4.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim4.Init.Period = 249;
+  htim4.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim4.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  if (HAL_TIM_Base_Init(&htim4) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sClockSourceConfig.ClockSource = TIM_CLOCKSOURCE_INTERNAL;
+  if (HAL_TIM_ConfigClockSource(&htim4, &sClockSourceConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_TIM_PWM_Init(&htim4) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim4, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sConfigOC.OCMode = TIM_OCMODE_PWM1;
+  sConfigOC.Pulse = 125;
+  sConfigOC.OCPolarity = TIM_OCPOLARITY_HIGH;
+  sConfigOC.OCFastMode = TIM_OCFAST_DISABLE;
+  if (HAL_TIM_PWM_ConfigChannel(&htim4, &sConfigOC, TIM_CHANNEL_1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM4_Init 2 */
+
+  /* USER CODE END TIM4_Init 2 */
+  HAL_TIM_MspPostInit(&htim4);
 
 }
 
@@ -522,9 +759,13 @@ static void MX_GPIO_Init(void)
 
   /*Configure GPIO pin : B2_Pin */
   GPIO_InitStruct.Pin = B2_Pin;
-  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Mode = GPIO_MODE_IT_FALLING;
   GPIO_InitStruct.Pull = GPIO_PULLUP;
   HAL_GPIO_Init(B2_GPIO_Port, &GPIO_InitStruct);
+
+  /* EXTI interrupt init*/
+  HAL_NVIC_SetPriority(EXTI9_5_IRQn, 0, 0);
+  HAL_NVIC_EnableIRQ(EXTI9_5_IRQn);
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
 

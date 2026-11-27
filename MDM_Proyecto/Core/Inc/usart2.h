@@ -5,9 +5,16 @@
  *      Author: diego
  */
 
-#ifndef INC_USART2_H_
-#define INC_USART2_H_
+#ifndef USART2_H
+#define USART2_H
+
+
+#include "main.h"
+
+void uart_print(UART_HandleTypeDef *huart2, const char * txt);
 
 
 
-#endif /* INC_USART2_H_ */
+
+
+#endif

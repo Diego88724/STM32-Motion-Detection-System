@@ -5,8 +5,8 @@
  *      Author: diego
  */
 
-#ifndef INC_BOTON_H_
-#define INC_BOTON_H_
+#ifndef BOTON_H
+#define BOTON_H
 
 #include <stdint.h>
 #include "main.h"
@@ -45,4 +45,4 @@ typedef struct
 void Boton_Init(boton_t *b, const volatile uint32_t *entrada, uint8_t bit);
 uint8_t Boton_Actualizar(boton_t *b);
 
-#endif /* INC_BOTON_H_ */
+#endif
