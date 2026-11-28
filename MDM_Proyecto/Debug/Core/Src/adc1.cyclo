@@ -1,0 +1,7 @@
+../Core/Src/adc1.c:30:13:Procesar_Mitad_Buffer	2
+../Core/Src/adc1.c:50:6:ADC_Arrancar	1
+../Core/Src/adc1.c:58:6:HAL_ADC_ConvHalfCpltCallback	2
+../Core/Src/adc1.c:67:6:HAL_ADC_ConvCpltCallback	2
+../Core/Src/adc1.c:77:6:Iniciar_Calibracion	1
+../Core/Src/adc1.c:82:9:Procesar_Nueva_Muestra_ADC	2
+../Core/Src/adc1.c:97:10:Calcular_Distancia	1
