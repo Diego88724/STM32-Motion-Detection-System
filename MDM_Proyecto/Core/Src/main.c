@@ -14,6 +14,8 @@
   * If no LICENSE file comes with this software, it is provided AS-IS.
   *
   ******************************************************************************
+  *
+  * Author: Diego Fernandez & Alain Irizar
   */
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
@@ -23,7 +25,6 @@
 /* USER CODE BEGIN Includes */
 #include "boton.h"
 #include "adc1.h"
-#include "usart2.h"
 
 #include "stdint.h"
 #include "stdio.h"
@@ -37,7 +38,7 @@ typedef enum
 {
     START,
     TEST,
-    VIGILANCIA,
+    MONITORING,
     WAIT,
     ALARM
 } estado_t;
@@ -75,6 +76,7 @@ boton_t b3;
 uint8_t cont = 0;
 
 uint32_t t_estado = 0;		// control de estados
+estado_t estado_anterior = MONITORING;
 volatile uint32_t tiempo_ms = 0;
 uint32_t ahora;
 volatile uint8_t evento_b2 = 0;
@@ -84,7 +86,13 @@ uint32_t distancia = 0;
 uint8_t armado = 0;
 uint8_t alarma_activa = 0;
 
-uint16_t test_lecturas = 0; // omprobacion durante el estado TEST
+uint16_t test_lecturas = 0; // comprobacion durante el estado TEST
+
+
+uint8_t rx_byte;
+char comando[16];
+volatile uint8_t comando_listo = 0;
+uint8_t indice_uart = 0;
 
 /* USER CODE END PV */
 
@@ -104,36 +112,26 @@ static void MX_TIM4_Init(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 
-
-//void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
-//{
-//    if (htim->Instance == TIM2)
-//    {
-//        medir = 1;
-//    }
-//
-//    if (htim->Instance == TIM3)
-//    {
-//        tiempo_ms += 10;
-//    }
-//}
-
+// enviar texto por la USART2 y espera a que termine
+void uart_print(UART_HandleTypeDef *huart2, const char * txt)
+{
+	HAL_UART_Transmit(huart2, (uint8_t *)txt, strlen(txt), HAL_MAX_DELAY);
+}
 
 
 void Entrar_Estado(estado_t nuevo)
 {
     estado = nuevo;
-    t_estado = HAL_GetTick();
-    //t_estado = tiempo_ms;
+    t_estado = tiempo_ms;
     armado = 0;
 
-    // apagar todos los LEDs
+    // apagar todos los LEDs y el zumbador
     HAL_GPIO_WritePin(GPIOC, LED0_Pin, GPIO_PIN_RESET);
     HAL_GPIO_WritePin(GPIOC, LED1_Pin, GPIO_PIN_RESET);
     HAL_GPIO_WritePin(GPIOC, LED2_Pin, GPIO_PIN_RESET);
 
     HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, GPIO_PIN_RESET);
-    HAL_TIM_PWM_Stop(&htim4, TIM_CHANNEL_1); // Se apaga al entrar a cualquier estado
+    HAL_TIM_PWM_Stop(&htim4, TIM_CHANNEL_1); // se apaga al entrar a cualquier estado
 
     switch (estado)
     {
@@ -147,10 +145,10 @@ void Entrar_Estado(estado_t nuevo)
     		uart_print(&huart2, "[TEST] Comprobando ADC\r\n");
     		break;
 
-    	case VIGILANCIA:
+    	case MONITORING:
     		HAL_GPIO_WritePin(GPIOC, LED0_Pin, GPIO_PIN_SET);
     		Iniciar_Calibracion();
-    		uart_print(&huart2, "[VIGILANCIA] Calibrando...\r\n");
+    		uart_print(&huart2, "[MONITORING] Calibrando...\r\n");
     		break;
 
     	case WAIT:
@@ -163,6 +161,16 @@ void Entrar_Estado(estado_t nuevo)
     		break;
     }
 }
+
+
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+    if (htim->Instance == TIM3)
+    {
+        tiempo_ms += 10;
+    }
+}
+
 
 
 
@@ -181,6 +189,40 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
             ultimo_b2 = ahora;
         }
     }
+}
+
+
+
+
+
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+	if (huart->Instance == USART2)
+	{
+		if (rx_byte == '\r' || rx_byte == '\n')
+		{
+			if (indice_uart > 0 && !comando_listo)
+			{
+				comando[indice_uart] = '\0';
+			    comando_listo = 1;
+			}
+
+			     indice_uart = 0;
+		}
+		else if (!comando_listo)
+		{
+			 if (indice_uart < sizeof(comando) - 1)
+			 {
+			     comando[indice_uart++] = rx_byte;
+			 }
+			 else
+			 {
+			     indice_uart = 0;
+			 }
+		}
+
+		HAL_UART_Receive_IT(huart, &rx_byte, 1);
+	}
 }
 
 /* USER CODE END 0 */
@@ -225,15 +267,13 @@ int main(void)
   MX_TIM4_Init();
   /* USER CODE BEGIN 2 */
 
-  // HAL_TIM_Base_Start(&htim2);
-  // HAL_TIM_Base_Start_IT(&htim3);
+  HAL_TIM_Base_Start_IT(&htim3);
+  HAL_UART_Receive_IT(&huart2, &rx_byte, 1);
 
   Boton_Init(&b2, BOTON_B2_REGISTRO, BOTON_B2_BIT);
   Boton_Init(&b3, BOTON_B3_REGISTRO, BOTON_B3_BIT);
 
   Entrar_Estado(START);
-
- // while ((HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_13) == GPIO_PIN_SET)) { }
 
   /* USER CODE END 2 */
 
@@ -244,56 +284,94 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-      uint32_t ahora = HAL_GetTick();
+      uint32_t ahora = tiempo_ms;
 
-      /* Gestión global del botón B2 (pausa / reanuda / apaga alarma) */
+      /* gestion global del pulsador B2 (pausa / reanuda / apaga alarma) */
       if (evento_b2 && (HAL_GetTick() - t_b2 >= 30U))
       {
           evento_b2 = 0;
 
-          // Comprobar que sigue pulsado despues de 30 ms
+          // comprobar que sigue pulsado despues de 30 ms
           if (HAL_GPIO_ReadPin(B2_GPIO_Port, B2_Pin) == GPIO_PIN_RESET)
           {
-              if (estado == VIGILANCIA || estado == ALARM) {
+              if (estado == MONITORING || estado == ALARM) {
                   Entrar_Estado(WAIT);
               }
               else if (estado == WAIT) {
-                  Entrar_Estado(VIGILANCIA);
+                  Entrar_Estado(MONITORING);
               }
           }
 
       }
+      /* gestion del ppulsaador B3 */
       if (Boton_Actualizar(&b3) == 1U)
       {
-          if (estado == VIGILANCIA)
+          if (estado == MONITORING || estado == WAIT)
           {
+        	  estado_anterior = estado;
               Entrar_Estado(TEST);
           }
       }
 
-      /* Máquina de estados única */
+
+      /* gestion de comandos por UART */
+      if (comando_listo)
+      {
+    	  if (strcmp(comando, "TEST") == 0)
+    	  {
+    		  if (estado == MONITORING || estado == WAIT)
+    		  {
+    			  estado_anterior = estado;
+    			  Entrar_Estado(TEST);
+    		  }
+    	  }
+    	  else if (strcmp(comando, "WAIT") == 0)
+    	  {
+    	       if (estado == MONITORING || estado == ALARM)
+    	       {
+    	           Entrar_Estado(WAIT);
+    	       }
+    	   }
+    	   else if (strcmp(comando, "MONITORING") == 0)
+    	   {
+    	        if (estado == WAIT)
+    	        {
+    	            Entrar_Estado(MONITORING);
+    	        }
+    	    }
+
+    	    comando_listo = 0;
+      }
+
+
+
+      /* Maquina de estados */
       switch (estado)
       {
           case START:
               if (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_13) == GPIO_PIN_RESET)
               {
-              	ADC_Arrancar(&hadc1, &htim2);
+            	  ADC_Arrancar(&hadc1, &htim2);
                   Entrar_Estado(TEST);
               }
               break;
 
           case TEST:
-				/* Parpadeo de los 3 LEDs cada 250 ms */
+				/* parpadeo de los 3 LEDs cada 250 ms */
 				if (((ahora - t_estado) / PARPADEO_MS) % 2U == 0)
 				{
-					HAL_GPIO_WritePin(GPIOC, LED0_Pin | LED1_Pin | LED2_Pin, GPIO_PIN_SET);
+				    HAL_GPIO_WritePin(GPIOC, LED0_Pin, GPIO_PIN_SET);
+				    HAL_GPIO_WritePin(GPIOC, LED1_Pin, GPIO_PIN_SET);
+				    HAL_GPIO_WritePin(GPIOC, LED2_Pin, GPIO_PIN_SET);
 				}
 				else
 				{
-					HAL_GPIO_WritePin(GPIOC, LED0_Pin | LED1_Pin | LED2_Pin, GPIO_PIN_RESET);
+				    HAL_GPIO_WritePin(GPIOC, LED0_Pin, GPIO_PIN_RESET);
+				    HAL_GPIO_WritePin(GPIOC, LED1_Pin, GPIO_PIN_RESET);
+				    HAL_GPIO_WritePin(GPIOC, LED2_Pin, GPIO_PIN_RESET);
 				}
 
-				/* Pitido intermitente*/
+				/* pitido intermitente*/
 				if (((ahora - t_estado) / ALARM_MS) % 2U == 0)
 				{
 					HAL_TIM_PWM_Start(&htim4, TIM_CHANNEL_1);
@@ -302,6 +380,7 @@ int main(void)
 				{
 					HAL_TIM_PWM_Stop(&htim4, TIM_CHANNEL_1);
 				}
+
 
 				if (medir)
 				{
@@ -314,19 +393,21 @@ int main(void)
 
 				if ((ahora - t_estado) >= TEST_MS)
 				{
-					uart_print(&huart2, (test_lecturas > 0) ? "[TEST] OK\r\n" : "[TEST] Error ADC\r\n");
-					Entrar_Estado(VIGILANCIA);
+					if (test_lecturas > 0){
+						uart_print(&huart2,"[TEST] OK\r\n");
+					}
+					else{
+						uart_print(&huart2,"[TEST] Error ADC\r\n");
+					}
+					Entrar_Estado(estado_anterior);
 				}
               break;
 
-          case VIGILANCIA:
+          case MONITORING:
               if (medir)
               {
                   medir = 0;
 
-//                  eje_x = leer_ADC(&hadc1, ADC_CHANNEL_0);
-//                  eje_y = leer_ADC(&hadc1, ADC_CHANNEL_1);
-//                  eje_z = leer_ADC(&hadc1, ADC_CHANNEL_4);
 
                   if (eje_x <= 4095 && eje_y <= 4095 && eje_z <= 4095)
                   {
@@ -335,7 +416,7 @@ int main(void)
                           if (Procesar_Nueva_Muestra_ADC(eje_x, eje_y, eje_z) == 1)
                           {
                               armado = 1;
-                              uart_print(&huart2, "[VIGILANCIA] Armado\r\n");
+                              uart_print(&huart2, "[MONITORING] Armado\r\n");
                           }
                       }
                       else if (armado)
@@ -361,13 +442,11 @@ int main(void)
               break;
 
           case WAIT:
-              /* Esperando a B2 */
+              /* esperando a B2 */
               break;
 
           case ALARM:
-//              /* Parpadeo LED rojo cada 250 ms */
-//              HAL_GPIO_WritePin(GPIOC, LED2_Pin,
-//                                (((ahora - t_estado) / PARPADEO_MS) % 2U == 0) ? GPIO_PIN_SET : GPIO_PIN_RESET);
+                /* parpadeo LED rojo cada 250 ms */
 				if (((ahora - t_estado) / PARPADEO_MS) % 2U == 0)
 				{
 					HAL_GPIO_WritePin(GPIOC, LED2_Pin, GPIO_PIN_SET);
@@ -385,7 +464,7 @@ int main(void)
 				{
 					HAL_TIM_PWM_Stop(&htim4, TIM_CHANNEL_1);
 				}
-              break;
+				break;
       }
 
   }

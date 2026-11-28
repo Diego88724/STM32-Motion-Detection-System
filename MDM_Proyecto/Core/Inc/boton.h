@@ -2,7 +2,7 @@
  * boton.h
  *
  *  Created on: 24 nov 2026
- *      Author: diego
+ *      Author: Diego Fernandez & Alain Irizar
  */
 
 #ifndef BOTON_H
@@ -14,7 +14,7 @@
 /* Reloj: milisegundos desde el arranque */
 #define BOTON_TIEMPO_MS()    HAL_GetTick()
 
-/* Dónde está cada botón: registro de entrada (IDR) y número de bit.
+/* Donde esta cada boton: registro de entrada (IDR) y numero de bit.
    Pulsador a GND con pull-up: apretado = bit a 0 */
 #define BOTON_B2_REGISTRO    (&(GPIOA->IDR))     /* B2 = PA8 */
 #define BOTON_B2_BIT         8U
@@ -24,7 +24,7 @@
 /* Tiempo que se deja pasar para que acabe el rebote */
 #define BOTON_MS_REBOTE  20U
 
-/* Los cuatro estados de la máquina */
+/* Los cuatro estados de la maquina */
 typedef enum
 {
 	BOTON_REPOSO = 0,
@@ -33,11 +33,11 @@ typedef enum
 	BOTON_POSIBLE_LIBERACION
 } boton_estado_t;
 
-/* Cada pulsador guarda dónde está, su estado y cuándo entró en él */
+/* Cada pulsador guarda donde esta, su estado y cuando entró en el */
 typedef struct
 {
     const volatile uint32_t *entrada;   /* registro de entrada del puerto */
-    uint8_t bit;                    /* número de bit del pulsador */
+    uint8_t bit;                    	/* numero de bit del pulsador */
     boton_estado_t estado;
     uint32_t t_inicio;
 } boton_t;

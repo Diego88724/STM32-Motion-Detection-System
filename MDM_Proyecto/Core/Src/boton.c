@@ -2,11 +2,14 @@
  * boton.c
  *
  *  Created on: 24 nov 2026
- *      Author: diego
+ *      Author: Diego Fernandez & Alain Irizar
  */
 
 
 #include "boton.h"
+
+
+
 
 void Boton_Init(boton_t *b, const volatile uint32_t *entrada, uint8_t bit)
 {
@@ -16,7 +19,7 @@ void Boton_Init(boton_t *b, const volatile uint32_t *entrada, uint8_t bit)
     b->t_inicio = 0U;
 }
 
-/* Devuelve 1 una sola vez por pulsación, cuando ya no hay rebote */
+/* Devuelve 1 una sola vez por pulsacion, cuando ya no hay rebote */
 uint8_t Boton_Actualizar(boton_t *b)
 {
     uint8_t pulsacion = 0U;
@@ -25,7 +28,7 @@ uint8_t Boton_Actualizar(boton_t *b)
 
     ahora = BOTON_TIEMPO_MS();
 
-    /* Botón a GND con pull-up: apretado = bit a 0 */
+    /* boton a GND con pull-up: apretado = bit a 0 */
     if ((*(b->entrada) & (1U << b->bit)) == 0U)
     {
         apretado = 1U;
@@ -46,7 +49,7 @@ uint8_t Boton_Actualizar(boton_t *b)
         {
             if (apretado == 1U)
             {
-                pulsacion = 1U;                     /* evento: pulsación confirmada */
+                pulsacion = 1U;                     /* evento: pulsacion confirmada */
                 b->estado = BOTON_PULSADO;
             }
             else

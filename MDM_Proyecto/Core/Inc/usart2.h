@@ -9,12 +9,4 @@
 #define USART2_H
 
 
-#include "main.h"
-
-void uart_print(UART_HandleTypeDef *huart2, const char * txt);
-
-
-
-
-
 #endif
