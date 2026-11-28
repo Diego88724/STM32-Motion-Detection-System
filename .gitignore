@@ -1,3 +1,17 @@
-!.project
-!.cproject
-!.mxproject
+# Carpetas generadas por STM32CubeIDE
+Debug/
+Release/
+
+# Archivos de compilacion
+*.elf
+*.bin
+*.hex
+*.map
+*.o
+*.d
+*.list
+*.su
+
+# Archivos temporales
+*.log
+*.bak
