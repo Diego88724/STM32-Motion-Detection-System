@@ -10,8 +10,8 @@
 
 #include "main.h"
 
-#define CANALES_ADC      3U
-#define TAM_BUFFER_TOTAL 96U
+#define CANALES_ADC      3U		// Numero de canales del ADC (x,y,z)
+#define TAM_BUFFER_TOTAL 96U	// tamaño del buffer DMA -> 32 grupos de 3 medidas
 
 
 extern volatile uint16_t eje_x;

@@ -1,6 +1,8 @@
 /*
  * boton.c
  *
+ * Fichero con la definicion de las funciones de los pulsadores
+ *
  *  Created on: 24 nov 2026
  *      Author: Diego Fernandez & Alain Irizar
  */

@@ -24,7 +24,7 @@
 /* Tiempo que se deja pasar para que acabe el rebote */
 #define BOTON_MS_REBOTE  20U
 
-/* Los cuatro estados de la maquina */
+/* Los cuatro estados del pulsador */
 typedef enum
 {
 	BOTON_REPOSO = 0,

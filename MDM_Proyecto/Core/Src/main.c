@@ -34,6 +34,7 @@
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
+// Definicion de los estados de la maquina
 typedef enum
 {
     START,
@@ -46,11 +47,10 @@ typedef enum
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define TEST_MS              1500U
-#define PARPADEO_MS          150U
-#define CALIB_MUESTRAS       16U
-#define UMBRAL_MOVIMIENTO    150U
-#define ALARM_MS             65U
+#define TEST_MS              1500U		// Duracion del estado test
+#define PARPADEO_MS          150U		// Periodo de parpadeo de LEDs durante test
+#define UMBRAL_MOVIMIENTO    150U		// Valor de distancia que hace saltar la alarma
+#define ALARM_MS             65U		// Periodo de pitido del buzzer
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -69,30 +69,26 @@ TIM_HandleTypeDef htim4;
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
-volatile estado_t estado = START;
+volatile estado_t estado = START;		// Estado actual del sistema
+estado_t estado_anterior = MONITORING;	// Estado al que volver tras finalizar TEST
+uint32_t t_estado = 0;					// Marca de tiempo al entrar en el estado actual
+volatile uint32_t tiempo_ms = 0;		// Base de tiempos global incrementada cada 10 ms por TIM3
 
-boton_t b2;
 boton_t b3;
-uint8_t cont = 0;
 
-uint32_t t_estado = 0;		// control de estados
-estado_t estado_anterior = MONITORING;
-volatile uint32_t tiempo_ms = 0;
-uint32_t ahora;
-volatile uint8_t evento_b2 = 0;
-volatile uint32_t t_b2 = 0;
+volatile uint8_t evento_b2 = 0;			// flag activada por interrupcion al pulsar B2
+volatile uint32_t t_b2 = 0;				// Marca de tiempo del flanco de B2 para confirmar antirrebote
 
-uint32_t distancia = 0;
-uint8_t armado = 0;
-uint8_t alarma_activa = 0;
+uint32_t distancia = 0;					// Distancia respecto a la posicion calibrada
+uint8_t armado = 0;						// 1 cuando el sensor esta calibrado y vigilando
 
-uint16_t test_lecturas = 0; // comprobacion durante el estado TEST
+uint16_t test_lecturas = 0; 			// Contador de muestras validas del ADC durante el estado TEST
 
 
-uint8_t rx_byte;
-char comando[16];
-volatile uint8_t comando_listo = 0;
-uint8_t indice_uart = 0;
+uint8_t rx_byte;						// Ultimo byte recibido por interrupción UART
+char comando[16];						// Buffer para almacenar la cadena de comando recibida
+volatile uint8_t comando_listo = 0;		// 1 cuando llega un '\r' o '\n' y el comando esta listo para leer
+uint8_t indice_uart = 0;				// Indice de escritura dentro del buffer
 
 /* USER CODE END PV */
 
@@ -135,34 +131,39 @@ void Entrar_Estado(estado_t nuevo)
 
     switch (estado)
     {
+    	// LED verde de la placa encendido y envio por uart
     	case START:
     		HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, GPIO_PIN_SET);
     		uart_print(&huart2, "[START] Esperando B1\r\n");
     		break;
 
+    	// Reiniciar contador de lecturas validas en TEST y envio por uart
     	case TEST:
     		test_lecturas = 0;
     		uart_print(&huart2, "[TEST] Comprobando ADC\r\n");
     		break;
 
+    	// LED PC0 verde encendido y envio por uart
     	case MONITORING:
     		HAL_GPIO_WritePin(GPIOC, LED0_Pin, GPIO_PIN_SET);
     		Iniciar_Calibracion();
     		uart_print(&huart2, "[MONITORING] Calibrando...\r\n");
     		break;
 
+    	// LED PC1 ambar encendido y envio por uart
     	case WAIT:
     		HAL_GPIO_WritePin(GPIOC, LED1_Pin, GPIO_PIN_SET);
     		uart_print(&huart2, "[WAIT] Pausado\r\n");
     		break;
 
+    	// envio de alerta por uart
     	case ALARM:
     		uart_print(&huart2, "[ALARM] Movimiento detectado!!\r\n");
     		break;
     }
 }
 
-
+/* Mantiene la base de tiempos global del sistema */
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
     if (htim->Instance == TIM3)
@@ -173,7 +174,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 
 
 
-
+/* Capturar la pulsacion de B2 */
 void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 {
     static uint32_t ultimo_b2 = 0;
@@ -182,6 +183,7 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
     {
         uint32_t ahora = HAL_GetTick();
 
+        // Ignora rebotes y evita pisar un evento aun pendiente
         if ((ahora - ultimo_b2) >= 50U && evento_b2 == 0)
         {
             evento_b2 = 1;
@@ -194,33 +196,34 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 
 
 
-
+/* Callback de recepcion UART */
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
 	if (huart->Instance == USART2)
 	{
-		if (rx_byte == '\r' || rx_byte == '\n')
+		if (rx_byte == '\r' || rx_byte == '\n')		// verificacion de fin de comando recibido
 		{
-			if (indice_uart > 0 && !comando_listo)
+			if (indice_uart > 0U && comando_listo == 0U)
 			{
-				comando[indice_uart] = '\0';
-			    comando_listo = 1;
+				comando[indice_uart] = '\0';		// cerrar el string
+			    comando_listo = 1;					// Avisar al main para procesar el comando
 			}
 
-			     indice_uart = 0;
+			indice_uart = 0;						// Reiniciar el indice para el siguiente mensaje
 		}
-		else if (!comando_listo)
+		else if (!comando_listo)					// Ignora nuevos bytes hasta procesar el comando actual
 		{
-			 if (indice_uart < sizeof(comando) - 1)
+			 if (indice_uart < sizeof(comando) - 1U)
 			 {
-			     comando[indice_uart++] = rx_byte;
+			     comando[indice_uart++] = rx_byte;	// Guarda el caracter y avanza
 			 }
 			 else
 			 {
-			     indice_uart = 0;
+			     indice_uart = 0;					// Descarta si supera el tamaño maximo
 			 }
 		}
 
+		// Reactiva la escucha por interrupcion para recibir el siguiente byte
 		HAL_UART_Receive_IT(huart, &rx_byte, 1);
 	}
 }
@@ -235,10 +238,8 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-	// para cambiar entre el canal 0 y 1
-	static uint32_t ultimo_envio;
-
-    char mensaje[64];
+  static uint32_t ultimo_envio;		// Marca de tiempo del ultimo envio de datos del acelerometro por UART
+  char mensaje[64];					// Buffer temporal para formatear las cadenas enviadas por UART
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
@@ -270,10 +271,10 @@ int main(void)
   HAL_TIM_Base_Start_IT(&htim3);
   HAL_UART_Receive_IT(&huart2, &rx_byte, 1);
 
-  Boton_Init(&b2, BOTON_B2_REGISTRO, BOTON_B2_BIT);
+
   Boton_Init(&b3, BOTON_B3_REGISTRO, BOTON_B3_BIT);
 
-  Entrar_Estado(START);
+  Entrar_Estado(START);		// estado inicial START
 
   /* USER CODE END 2 */
 
@@ -286,47 +287,49 @@ int main(void)
     /* USER CODE BEGIN 3 */
       uint32_t ahora = tiempo_ms;
 
-      /* gestion global del pulsador B2 (pausa / reanuda / apaga alarma) */
+      /* gestion del pulsador B2 */
       if (evento_b2 && (HAL_GetTick() - t_b2 >= 30U))
       {
           evento_b2 = 0;
 
-          // comprobar que sigue pulsado despues de 30 ms
+          // Confirma tras 30 ms que el pin sigue estable (no fue ruido)
           if (HAL_GPIO_ReadPin(B2_GPIO_Port, B2_Pin) == GPIO_PIN_RESET)
           {
               if (estado == MONITORING || estado == ALARM) {
-                  Entrar_Estado(WAIT);
+                  Entrar_Estado(WAIT);				// Pausa la vigilancia o silencia la alarma activa
               }
               else if (estado == WAIT) {
-                  Entrar_Estado(MONITORING);
+                  Entrar_Estado(MONITORING);		// Reanuda la vigilancia y recalibra el sensor
               }
           }
 
       }
-      /* gestion del ppulsaador B3 */
+      /* Gestion del ppulsaador B3 */
       if (Boton_Actualizar(&b3) == 1U)
       {
           if (estado == MONITORING || estado == WAIT)
           {
-        	  estado_anterior = estado;
+        	  estado_anterior = estado;				// Guarda el estado actual para regresar al terminar el test
               Entrar_Estado(TEST);
           }
       }
 
 
-      /* gestion de comandos por UART */
+      /* Gestion de comandos por UART */
       if (comando_listo)
       {
     	  if (strcmp(comando, "TEST") == 0)
     	  {
+    		  // Solo permite entrar en TEST si el sistema esta en MONITORING o en WAIT
     		  if (estado == MONITORING || estado == WAIT)
     		  {
-    			  estado_anterior = estado;
+    			  estado_anterior = estado;			// Guarda el estado actual para volver al acabar el test
     			  Entrar_Estado(TEST);
     		  }
     	  }
     	  else if (strcmp(comando, "WAIT") == 0)
     	  {
+    		  // Permite pausar la vigilancia o desactivar la alarma
     	       if (estado == MONITORING || estado == ALARM)
     	       {
     	           Entrar_Estado(WAIT);
@@ -334,13 +337,14 @@ int main(void)
     	   }
     	   else if (strcmp(comando, "MONITORING") == 0)
     	   {
+    		   // Reanuda la vigilancia solo si el sistema estaba en WAIT
     	        if (estado == WAIT)
     	        {
     	            Entrar_Estado(MONITORING);
     	        }
     	    }
 
-    	    comando_listo = 0;
+    	    comando_listo = 0;						// Liberar el flag para permitir la recepcion del siguiente comando
       }
 
 
@@ -349,6 +353,7 @@ int main(void)
       switch (estado)
       {
           case START:
+        	  // espera pulsacion de B1 para arrancar
               if (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_13) == GPIO_PIN_RESET)
               {
             	  ADC_Arrancar(&hadc1, &htim2);
@@ -371,7 +376,7 @@ int main(void)
 				    HAL_GPIO_WritePin(GPIOC, LED2_Pin, GPIO_PIN_RESET);
 				}
 
-				/* pitido intermitente*/
+				/* pitido intermitente cada 65 ms */
 				if (((ahora - t_estado) / ALARM_MS) % 2U == 0)
 				{
 					HAL_TIM_PWM_Start(&htim4, TIM_CHANNEL_1);
@@ -381,7 +386,7 @@ int main(void)
 					HAL_TIM_PWM_Stop(&htim4, TIM_CHANNEL_1);
 				}
 
-
+				// Comprobar funcionamiento del ADC
 				if (medir)
 				{
 					medir = 0;
@@ -391,6 +396,7 @@ int main(void)
 					}
 				}
 
+				// Mostrar estado del ADC por UART
 				if ((ahora - t_estado) >= TEST_MS)
 				{
 					if (test_lecturas > 0){
@@ -408,7 +414,7 @@ int main(void)
               {
                   medir = 0;
 
-
+                  // Calibracion
                   if (eje_x <= 4095 && eje_y <= 4095 && eje_z <= 4095)
                   {
                       if (calibrando)
@@ -419,6 +425,7 @@ int main(void)
                               uart_print(&huart2, "[MONITORING] Armado\r\n");
                           }
                       }
+                      // Calcular distancia y comparar con umbral
                       else if (armado)
                       {
                           distancia = Calcular_Distancia(eje_x, eje_y, eje_z);
@@ -428,6 +435,7 @@ int main(void)
                           }
                       }
 
+                      // Enviar mediciones del ADC cada 100ms por UART
                       if ((HAL_GetTick() - ultimo_envio) >= 100U)
                       {
                     	  distancia = Calcular_Distancia(eje_x, eje_y, eje_z);
@@ -456,6 +464,7 @@ int main(void)
 					HAL_GPIO_WritePin(GPIOC, LED2_Pin, GPIO_PIN_RESET);
 				}
 
+				// pitido del buzzer cada 65 ms
 				if (((ahora - t_estado) / ALARM_MS) % 2U == 0)
 				{
 					HAL_TIM_PWM_Start(&htim4, TIM_CHANNEL_1);
