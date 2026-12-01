@@ -1,6 +1,6 @@
 # STM32 Motion Detection System
 
-This project implements a motion detection system using an STM32F411RE microcontroller and an ADXL335 accelerometer.
+This project implements a motion detection system using an STM32F411RE microcontroller and an accelerometer.
 
 The system monitors acceleration measurements along three axes (x, y, z) and detects significant movements relative to an initial reference position. When movement exceeds a predefined threshold, a visual and acoustic alarm is activated.
 
